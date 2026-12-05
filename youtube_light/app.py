@@ -1,20 +1,24 @@
-"""YouTube Light: serverseitig gerenderter YouTube-Client für Home Assistant (Ingress)."""
+"""YouTube Light: YouTube-Client ohne Google-Konto, ein eigenes Profil je HA-Benutzer."""
+import hashlib
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from html import escape, unescape
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA = os.environ.get("DATA_DIR", "/data")
-API = "https://www.googleapis.com/youtube/v3/"
-OAUTH = "https://oauth2.googleapis.com/"
-SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+YT = "https://www.youtube.com/"
 ALLOWED = os.environ.get("ALLOWED_IP", "172.30.32.2")  # nur der Ingress-Proxy
-ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+VIDEO_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+CHANNEL_RE = re.compile(r"UC[A-Za-z0-9_-]{22}")
+NS = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
 
 CSS = """body{margin:0;font:15px sans-serif;background:#0f0f0f;color:#eee}
 a{color:inherit;text-decoration:none}nav{display:flex;flex-wrap:wrap;gap:12px;padding:10px;align-items:center}
@@ -22,254 +26,248 @@ input,button{padding:7px;border-radius:6px;border:1px solid #444;background:#222
 main{padding:10px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
 .g img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px}small{color:#aaa}
 iframe{width:100%;max-width:1100px;aspect-ratio:16/9;border:0}pre{white-space:pre-wrap}
-.code{font-size:32px;letter-spacing:3px}"""
+textarea{width:100%;background:#222;color:#eee}
+form.i{display:inline-block;margin:4px 4px 4px 0}"""
 
-cache = {}    # URL -> (Zeit, Antwort), spart API-Kontingent
-pending = {}  # laufende Geräte-Anmeldung
+cache = {}  # URL -> (Zeit, Text)
+lock = threading.Lock()
 
 
-class ApiError(Exception):
+class AppError(Exception):
     pass
 
 
-def options():
-    try:
-        with open(os.path.join(DATA, "options.json")) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
-
-
-def request(url, data=None, headers=None):
-    body = urllib.parse.urlencode(data).encode() if data else None
-    req = urllib.request.Request(url, body, headers or {})
+def fetch(url):
+    hit = cache.get(url)
+    if hit and time.time() - hit[0] < 900:
+        return hit[1]
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0", "Accept-Language": "de-DE,de", "Cookie": "SOCS=CAI"})
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
-            return json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        try:
-            err = json.loads(e.read())["error"]
-        except (ValueError, KeyError):
-            raise ApiError(f"HTTP {e.code}")
-        raise ApiError(err.get("message", "") if isinstance(err, dict) else err)
-    except urllib.error.URLError as e:
-        raise ApiError(f"Keine Verbindung: {e.reason}")
-
-
-def token_path():
-    return os.path.join(DATA, "token.json")
-
-
-def load_token():
-    try:
-        with open(token_path()) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
-
-
-def save_token(tok):
-    tok["expires_at"] = time.time() + tok.get("expires_in", 3600) - 60
-    fd = os.open(token_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(tok, f)
-
-
-def logout():
-    cache.clear()
-    pending.clear()
-    if os.path.exists(token_path()):
-        os.remove(token_path())
-
-
-def access_token():
-    tok = load_token()
-    if not tok:
-        return None
-    if time.time() >= tok["expires_at"]:
-        o = options()
-        new = request(OAUTH + "token", {
-            "client_id": o.get("client_id", ""), "client_secret": o.get("client_secret", ""),
-            "refresh_token": tok["refresh_token"], "grant_type": "refresh_token"})
-        tok.update(new)
-        save_token(tok)
-    return tok["access_token"]
-
-
-def api(path, **params):
-    url = API + path + "?" + urllib.parse.urlencode(params)
-    hit = cache.get(url)
-    if hit and time.time() - hit[0] < 600:
-        return hit[1]
-    result = request(url, headers={"Authorization": "Bearer " + access_token()})
-    if len(cache) >= 50:
+            text = r.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise AppError(f"YouTube nicht erreichbar: {e}")
+    if len(cache) >= 40:
         cache.clear()
-    cache[url] = (time.time(), result)
+    cache[url] = (time.time(), text)
+    return text
+
+
+def profile_path(user):
+    return os.path.join(DATA, "profile_" + hashlib.sha256(user.encode()).hexdigest()[:24] + ".json")
+
+
+def load_profile(user):
+    try:
+        with open(profile_path(user)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {"channels": {}, "playlists": {"Gemerkt": {}}}
+
+
+def save_profile(user, profile):
+    tmp = profile_path(user) + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(profile, f)
+    os.replace(tmp, profile_path(user))
+
+
+def channel_feed(cid):
+    """Öffentlicher RSS-Feed eines Kanals (die letzten 15 Videos)."""
+    try:
+        root = ET.fromstring(fetch(YT + "feeds/videos.xml?channel_id=" + cid))
+    except (AppError, ET.ParseError):
+        return []
+    return [{"id": e.findtext("yt:videoId", "", NS), "title": e.findtext("a:title", "", NS),
+             "channel": e.findtext("a:author/a:name", "", NS),
+             "date": e.findtext("a:published", "", NS)} for e in root.findall("a:entry", NS)]
+
+
+def walk(node, key):
+    """Alle Werte zu einem Schlüssel in verschachteltem JSON."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == key:
+                yield v
+            else:
+                yield from walk(v, key)
+    elif isinstance(node, list):
+        for v in node:
+            yield from walk(v, key)
+
+
+def search(term):
+    """Inoffiziell: liest die Daten aus der öffentlichen Ergebnisseite."""
+    html = fetch(YT + "results?" + urllib.parse.urlencode({"search_query": term}))
+    m = re.search(r"ytInitialData\s*=\s*(?=\{)", html)
+    if not m:
+        raise AppError("Suche fehlgeschlagen (YouTube hat evtl. die Seite geändert).")
+    data = json.JSONDecoder().raw_decode(html, m.end())[0]
+    result = []
+    for v in walk(data, "videoRenderer"):
+        text = lambda k: "".join(r.get("text", "") for r in v.get(k, {}).get("runs", []))
+        ids = CHANNEL_RE.findall(json.dumps(v.get("ownerText", {})))
+        result.append({"id": v.get("videoId", ""), "title": text("title"),
+                       "channel": text("ownerText"), "cid": ids[0] if ids else ""})
     return result
 
 
-def card(href, snippet):
-    thumb = snippet.get("thumbnails", {}).get("medium", {}).get("url", "")
-    # search liefert HTML-kodierte Titel, daher erst dekodieren
-    title = escape(unescape(snippet.get("title", "")))
-    channel = escape(snippet.get("videoOwnerChannelTitle") or snippet.get("channelTitle", ""))
-    img = f'<img loading="lazy" src="{escape(thumb)}" alt="">' if thumb else ""
-    return f'<a href="{escape(href)}">{img}<div>{title}</div><small>{channel}</small></a>'
+def resolve_channel(value):
+    """Kanal-ID, @Handle oder Kanal-URL -> (ID, Name)."""
+    value = value.strip()
+    if not CHANNEL_RE.fullmatch(value):
+        if value.startswith("@"):
+            url = YT + urllib.parse.quote(value)
+        else:
+            parts = urllib.parse.urlsplit(value)
+            if parts.scheme != "https" or parts.hostname not in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+                raise AppError("Bitte @Handle, Kanal-ID oder https://youtube.com/...-Adresse eingeben.")
+            url = YT + parts.path.lstrip("/")
+        m = re.search(r'(?:channel_id=|"externalId":"|/channel/)(UC[A-Za-z0-9_-]{22})', fetch(url))
+        if not m:
+            raise AppError("Kanal nicht gefunden.")
+        value = m.group(1)
+    videos = channel_feed(value)
+    return value, videos[0]["channel"] if videos else value
 
 
-def grid(cards, more=""):
-    html = f'<div class="g">{"".join(cards)}</div>' if cards else "<p>Nichts gefunden.</p>"
-    return html + more
+def button(action, label, **fields):
+    hidden = "".join(f'<input type="hidden" name="{k}" value="{escape(v)}">' for k, v in fields.items())
+    return f'<form class="i" method="post" action="{action}">{hidden}<button>{escape(label)}</button></form>'
 
 
-def more_link(page, result, **params):
-    nxt = result.get("nextPageToken")
-    if not nxt:
-        return ""
-    q = urllib.parse.urlencode(dict(params, page=nxt))
-    return f'<p><a href="{page}?{escape(q)}">Mehr laden &raquo;</a></p>'
+def grid(videos, extra=lambda v: ""):
+    cards = []
+    for v in videos:
+        if not VIDEO_RE.match(v["id"]):
+            continue
+        cards.append(f'<div><a href="watch?v={v["id"]}">'
+                     f'<img loading="lazy" src="https://i.ytimg.com/vi/{v["id"]}/mqdefault.jpg" alt="">'
+                     f'<div>{escape(v["title"])}</div><small>{escape(v.get("channel", ""))}</small></a>'
+                     f'{extra(v)}</div>')
+    return f'<div class="g">{"".join(cards)}</div>' if cards else "<p>Noch nichts hier.</p>"
 
 
-def page_token(q):
-    return {"pageToken": q["page"]} if q.get("page") else {}
+def view_feed(q, p):
+    if not p["channels"]:
+        return '<p>Noch keine Abos. <a href="channels"><u>Kanäle hinzufügen</u></a> oder suchen.</p>'
+    with ThreadPoolExecutor(4) as pool:  # wenige Threads, wenig RAM
+        videos = [v for feed in pool.map(channel_feed, p["channels"]) for v in feed]
+    videos.sort(key=lambda v: v["date"], reverse=True)
+    return grid(videos[:48])
 
 
-def view_trending(q):
-    r = api("videos", part="snippet", chart="mostPopular", maxResults=24,
-            regionCode=options().get("region", "DE"), **page_token(q))
-    return grid([card("watch?v=" + i["id"], i["snippet"]) for i in r.get("items", [])],
-                more_link("trending", r))
-
-
-def view_search(q):
+def view_search(q, p):
     term = q.get("q", "").strip()
     if not term:
         return "<p>Suchbegriff eingeben.</p>"
-    r = api("search", part="snippet", type="video", q=term, maxResults=24, **page_token(q))
-    return grid([card("watch?v=" + i["id"]["videoId"], i["snippet"]) for i in r.get("items", [])],
-                more_link("search", r, q=term))
+    return grid(search(term), lambda v: button("subscribe", "Abonnieren", channel=v["cid"])
+                if v["cid"] and v["cid"] not in p["channels"] else "")
 
 
-def playlist_videos(pid, **extra):
-    return api("playlistItems", part="snippet", playlistId=pid, **extra)
+def view_channels(q, p):
+    html = ('<form method="post" action="subscribe"><input name="channel" placeholder="@Handle oder Kanal-URL"> '
+            '<button>Abonnieren</button></form><details><summary>Abos aus Google Takeout importieren</summary>'
+            '<p>Inhalt der Abo-CSV hier einfügen:</p><form method="post" action="import">'
+            '<textarea name="csv" rows="8"></textarea><button>Importieren</button></form></details>')
+    for cid, name in sorted(p["channels"].items(), key=lambda c: c[1].lower()):
+        html += (f'<p><a href="channel?id={cid}"><u>{escape(name)}</u></a> '
+                 f'{button("unsubscribe", "Entfernen", channel=cid)}</p>')
+    return html
 
 
-def video_cards(items):
-    return [card("watch?v=" + i["snippet"]["resourceId"]["videoId"], i["snippet"]) for i in items]
+def view_channel(q, p):
+    cid = q.get("id", "")
+    if not CHANNEL_RE.fullmatch(cid):
+        return "<p>Ungültiger Kanal.</p>"
+    return grid(channel_feed(cid))
 
 
-def view_feed(q):
-    """Neueste Videos der Abos (die API bietet keine Startseiten-Empfehlungen)."""
-    subs = api("subscriptions", part="snippet", mine="true", maxResults=25, order="unread")
-    items = []
-    for s in subs.get("items", []):
-        # Upload-Playlist eines Kanals: UC... -> UU...
-        uploads = "UU" + s["snippet"]["resourceId"]["channelId"][2:]
-        try:
-            items += playlist_videos(uploads, maxResults=3).get("items", [])
-        except ApiError:
-            continue  # Kanal ohne Uploads
-    items.sort(key=lambda i: i["snippet"].get("publishedAt", ""), reverse=True)
-    return grid(video_cards(items[:48]))
+def view_playlists(q, p):
+    html = ('<form method="post" action="newlist"><input name="name" placeholder="Neue Playlist" maxlength="60"> '
+            '<button>Anlegen</button></form>')
+    for name, videos in p["playlists"].items():
+        html += (f'<h3>{escape(name)} {button("dellist", "Playlist löschen", name=name)}</h3>'
+                 + grid([dict(v, id=i) for i, v in videos.items()],
+                        lambda v: button("remove", "Entfernen", name=name, v=v["id"])))
+    return html
 
 
-def view_subs(q):
-    r = api("subscriptions", part="snippet", mine="true", maxResults=48,
-            order="alphabetical", **page_token(q))
-    cards = [card("playlist?id=UU" + i["snippet"]["resourceId"]["channelId"][2:],
-                  dict(i["snippet"], channelTitle="")) for i in r.get("items", [])]
-    return grid(cards, more_link("subs", r))
+def video_info(vid):
+    url = YT + "oembed?" + urllib.parse.urlencode({"url": YT + "watch?v=" + vid, "format": "json"})
+    try:
+        d = json.loads(fetch(url))
+    except (AppError, ValueError):
+        return {"title": vid, "channel": ""}
+    return {"title": d.get("title", vid), "channel": d.get("author_name", "")}
 
 
-def view_playlists(q):
-    r = api("playlists", part="snippet", mine="true", maxResults=48, **page_token(q))
-    cards = [card("playlist?id=LL", {"title": "👍 Gemochte Videos"})]
-    cards += [card("playlist?id=" + i["id"], i["snippet"]) for i in r.get("items", [])]
-    return grid(cards, more_link("playlists", r))
-
-
-def view_playlist(q):
-    pid = q.get("id", "")
-    if not ID_RE.match(pid):
-        return "<p>Ungültige Playlist.</p>"
-    r = playlist_videos(pid, maxResults=24, **page_token(q))
-    return grid(video_cards(r.get("items", [])), more_link("playlist", r, id=pid))
-
-
-def view_watch(q):
+def view_watch(q, p):
     vid = q.get("v", "")
-    if not ID_RE.match(vid):
+    if not VIDEO_RE.match(vid):
         return "<p>Ungültiges Video.</p>"
-    items = api("videos", part="snippet", id=vid).get("items", [])
-    s = items[0]["snippet"] if items else {}
+    info = video_info(vid)
+    saves = "".join(button("add", "+ " + n, name=n, v=vid) for n in p["playlists"])
     return (f'<iframe src="https://www.youtube-nocookie.com/embed/{vid}?autoplay=1" '
             'allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen '
             'referrerpolicy="strict-origin-when-cross-origin"></iframe>'
-            f'<h3>{escape(s.get("title", ""))}</h3><small>{escape(s.get("channelTitle", ""))}</small>'
-            f'<pre>{escape(s.get("description", ""))}</pre>'
-            f'<p><a href="https://www.youtube.com/watch?v={vid}" target="_blank" rel="noopener">'
-            'Auf youtube.com öffnen</a></p>')
+            f'<h3>{escape(info["title"])}</h3><small>{escape(info["channel"])}</small><div>{saves}</div>'
+            f'<p><a href="{YT}watch?v={vid}" target="_blank" rel="noopener">Auf youtube.com öffnen</a></p>')
 
 
-def view_login():
-    """Google-Anmeldung per Gerätecode. Gibt (HTML, Refresh-Sekunden) zurück."""
-    o = options()
-    if not o.get("client_id") or not o.get("client_secret"):
-        return "<p>Bitte client_id und client_secret in der Add-on-Konfiguration eintragen.</p>", 0
-    if not pending or time.time() > pending["expires_at"]:
-        pending.clear()
-        r = request("https://oauth2.googleapis.com/device/code",
-                    {"client_id": o["client_id"], "scope": SCOPE})
-        pending.update(r, expires_at=time.time() + r["expires_in"],
-                       interval=r.get("interval", 5), next_poll=time.time() + r.get("interval", 5))
-    elif time.time() >= pending["next_poll"]:
-        pending["next_poll"] = time.time() + pending["interval"]
-        try:
-            tok = request(OAUTH + "token", {
-                "client_id": o["client_id"], "client_secret": o["client_secret"],
-                "device_code": pending["device_code"],
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
-            save_token(tok)
-            pending.clear()
-            return '<p>Angemeldet ✅ <a href="feed">Zu meinen Abos</a></p>', 0
-        except ApiError as e:
-            # Google meldet "Precondition Required", solange noch nicht bestätigt wurde
-            msg = str(e).lower()
-            if "slow" in msg or "forbidden" in msg:
-                pending["interval"] += 5
-            elif "pending" not in msg and "precondition" not in msg:
-                pending.clear()
-                raise
-    url = escape(pending["verification_url"])
-    return (f'<p>1. Öffne <a href="{url}" target="_blank" rel="noopener"><u>{url}</u></a></p>'
-            f'<p>2. Gib diesen Code ein:</p><p class="code">{escape(pending["user_code"])}</p>'
-            '<p>Die Seite aktualisiert sich selbst.</p>'), pending["interval"] + 1
+VIEWS = {"": view_feed, "feed": view_feed, "search": view_search, "channels": view_channels,
+         "channel": view_channel, "playlists": view_playlists, "watch": view_watch}
 
 
-VIEWS = {"": view_feed, "feed": view_feed, "trending": view_trending, "search": view_search,
-         "subs": view_subs, "playlists": view_playlists, "playlist": view_playlist,
-         "watch": view_watch}
+def act(action, f, p):
+    """Ändert das Profil und gibt die Zielseite zurück."""
+    if action == "subscribe":
+        cid, name = resolve_channel(f.get("channel", ""))
+        p["channels"][cid] = name
+        return "channels"
+    if action == "unsubscribe":
+        p["channels"].pop(f.get("channel", ""), None)
+        return "channels"
+    if action == "import":
+        for line in f.get("csv", "").splitlines():
+            parts = line.split(",", 2)  # Kanal-ID, URL, Titel
+            if len(parts) == 3 and CHANNEL_RE.fullmatch(parts[0]):
+                p["channels"][parts[0]] = parts[2].strip().strip('"')
+        return "channels"
+    name, vid = f.get("name", "").strip()[:60], f.get("v", "")
+    if action == "newlist" and name:
+        p["playlists"].setdefault(name, {})
+    elif action == "dellist":
+        p["playlists"].pop(name, None)
+    elif action == "add" and name in p["playlists"] and VIDEO_RE.match(vid):
+        p["playlists"][name][vid] = video_info(vid)
+    elif action == "remove" and name in p["playlists"]:
+        p["playlists"][name].pop(vid, None)
+    return "playlists"
 
 
-def layout(body, term="", refresh=0):
-    meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
-    account = ('<form method="post" action="logout"><button>Abmelden</button></form>'
-               if load_token() else '<a href="login">Anmelden</a>')
-    return (f'<!doctype html><html lang="de"><head><meta charset="utf-8">{meta}'
+ACTIONS = {"subscribe", "unsubscribe", "import", "newlist", "dellist", "add", "remove"}
+
+
+def layout(body, user_name, term=""):
+    return ('<!doctype html><html lang="de"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>YouTube Light</title><style>{CSS}</style></head><body><nav>'
-            '<a href="feed">Abo-Feed</a><a href="trending">Trends</a><a href="subs">Kanäle</a>'
-            '<a href="playlists">Playlists</a><form action="search">'
-            f'<input name="q" placeholder="Suchen" value="{escape(term)}"> <button>🔍</button></form>'
-            f'{account}</nav><main>{body}</main></body></html>')
+            '<a href="feed">Abo-Feed</a><a href="channels">Kanäle</a><a href="playlists">Playlists</a>'
+            f'<form action="search"><input name="q" placeholder="Suchen" value="{escape(term)}"> '
+            f'<button>🔍</button></form><small>{escape(user_name)}</small></nav><main>{body}</main></body></html>')
 
 
 class Handler(BaseHTTPRequestHandler):
-    def allowed(self):
-        if ALLOWED and self.client_address[0] != ALLOWED:
+    def user(self):
+        """(ID, Name) des HA-Benutzers; sendet 403, wenn der Aufruf nicht über Ingress kommt."""
+        uid = self.headers.get("X-Remote-User-Id")
+        if (ALLOWED and self.client_address[0] != ALLOWED) or not uid:
             self.send_error(403)
-            return False
-        return True
+            return None
+        raw = self.headers.get("X-Remote-User-Display-Name", "")
+        return uid, raw.encode("latin-1").decode("utf-8", "replace")
 
     def send_page(self, html):
         data = html.encode()
@@ -281,34 +279,38 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if not self.allowed():
+        user = self.user()
+        if not user:
             return
         url = urllib.parse.urlsplit(self.path)
-        name = url.path.strip("/")
-        q = dict(urllib.parse.parse_qsl(url.query))
-        if name != "login" and name not in VIEWS:
+        view = VIEWS.get(url.path.strip("/"))
+        if not view:
             return self.send_error(404)
-        refresh = 0
+        q = dict(urllib.parse.parse_qsl(url.query))
         try:
-            if name == "login" or not load_token():
-                body, refresh = view_login()
-                if name != "login":
-                    body, refresh = '<p><a href="login">Mit Google anmelden</a></p>', 0
-            else:
-                body = VIEWS[name](q)
-        except ApiError as e:
-            body = (f"<p>Fehler: {escape(str(e))}</p>"
-                    '<p><a href="login">Neu anmelden</a> (ggf. vorher abmelden)</p>')
-        self.send_page(layout(body, q.get("q", ""), refresh))
+            body = view(q, load_profile(user[0]))
+        except AppError as e:
+            body = f"<p>Fehler: {escape(str(e))}</p>"
+        self.send_page(layout(body, user[1], q.get("q", "")))
 
     def do_POST(self):
-        if not self.allowed():
+        user = self.user()
+        if not user:
             return
-        if self.path.strip("/") != "logout":
+        action = self.path.strip("/")
+        length = int(self.headers.get("Content-Length", 0))
+        if action not in ACTIONS or length > 500_000:
             return self.send_error(404)
-        logout()
+        form = dict(urllib.parse.parse_qsl(self.rfile.read(length).decode()))
+        try:
+            with lock:
+                profile = load_profile(user[0])
+                target = act(action, form, profile)
+                save_profile(user[0], profile)
+        except AppError as e:
+            return self.send_page(layout(f"<p>Fehler: {escape(str(e))}</p>", user[1]))
         self.send_response(303)
-        self.send_header("Location", "login")
+        self.send_header("Location", target)
         self.end_headers()
 
     def log_message(self, *args):
