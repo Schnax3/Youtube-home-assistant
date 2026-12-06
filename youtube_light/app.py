@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 from html import escape, unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -235,8 +236,18 @@ def related(vid):
         pass
     seen = {vid}
     videos = [v for v in videos if v["id"] not in seen and not seen.add(v["id"])]
-    if not videos and cid:
-        videos = [v for v in channel_feed(cid) if v["id"] != vid]
+    if len(videos) < 8:
+        # Ersatz, falls die Seitenleiste fehlt: Treffer zum Titel (andere Kanäle) im Wechsel mit dem Kanal
+        try:
+            topic = search(video_info(vid)["title"])[:12]
+        except AppError:
+            topic = []
+        chan = channel_feed(cid)[:6] if cid else []
+        for pair in zip_longest(topic, chan):
+            for v in pair:
+                if v and v["id"] not in seen:
+                    seen.add(v["id"])
+                    videos.append(v)
     videos = videos[:20]
     if videos:
         if len(rel_cache) >= 30:

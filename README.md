@@ -47,7 +47,7 @@ Einstellungen → Apps (Add-ons) → Store → ⋮ → Repositories, dann `https
 - Untertitel sind aus, YouTubes automatische Untertitel werden nicht geladen.
 - **Direkt:** schaltet die Touch-Steuerung ab, falls der Player direkt bedient werden muss (z. B. Werbung überspringen).
 - Die Audiospur lässt sich im eingebetteten Player nicht wählen. Läuft eine synchronisierte Fremdsprache, hilft nur „Auf youtube.com öffnen“.
-- Vorschläge liest die App inoffiziell aus der Videoseite. Klappt das nicht, zeigt sie neuere Videos desselben Kanals.
+- Vorschläge liest die App inoffiziell aus der Videoseite. Klappt das nicht, mischt sie Treffer zum Videotitel (andere Kanäle) mit neueren Videos desselben Kanals.
 
 ## 🔑 Google-Schlüssel (freiwillig)
 
