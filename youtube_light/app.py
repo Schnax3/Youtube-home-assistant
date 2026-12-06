@@ -20,14 +20,89 @@ VIDEO_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 CHANNEL_RE = re.compile(r"UC[A-Za-z0-9_-]{22}")
 NS = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
 
-CSS = """body{margin:0;font:15px sans-serif;background:#0f0f0f;color:#eee}
-a{color:inherit;text-decoration:none}nav{display:flex;flex-wrap:wrap;gap:12px;padding:10px;align-items:center}
-input,button{padding:7px;border-radius:6px;border:1px solid #444;background:#222;color:#eee}
-main{padding:10px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+CSS = """*{box-sizing:border-box}
+body{margin:0;font:16px sans-serif;background:#0f0f0f;color:#eee;-webkit-tap-highlight-color:transparent}
+a{color:inherit;text-decoration:none}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:8px;align-items:center}
+nav>a{padding:12px 14px;background:#222;border-radius:8px}
+nav form{display:flex;gap:6px;flex:1;min-width:180px}nav input{flex:1;min-width:0}
+input,button,textarea{font:inherit;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid #444;background:#222;color:#eee;touch-action:manipulation}
+button{cursor:pointer}button:active{background:#444}
+main{padding:8px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
 .g img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px}small{color:#aaa}
-iframe{width:100%;max-width:1100px;aspect-ratio:16/9;border:0}pre{white-space:pre-wrap}
-textarea{width:100%;background:#222;color:#eee}
-form.i{display:inline-block;margin:4px 4px 4px 0}"""
+pre{white-space:pre-wrap}textarea{width:100%}form.i{display:inline-block;margin:6px 6px 6px 0}
+p>a{display:inline-block;padding:8px 0}
+#box{max-width:1100px;margin:0 auto}
+#wrap{width:min(100%,calc((100vh - 140px) * 1.7778));margin:0 auto}
+.pl{position:relative;padding-top:56.25%;background:#000}
+.pl>div{position:absolute;top:0;left:0;width:100%;height:100%}.pl iframe{width:100%;height:100%;border:0}
+#ov{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#hud{pointer-events:none;display:none;align-items:center;justify-content:center;font-size:28px;font-weight:bold;text-shadow:0 0 6px #000}
+#bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 0}
+#bar button{min-width:48px}#bar button.on{background:#c00;border-color:#c00}
+#seek{flex:1 1 140px;min-width:100px;min-height:44px}
+#box:fullscreen{background:#000;display:flex;flex-direction:column;justify-content:center;max-width:none}
+#box:fullscreen #wrap{width:min(100vw,calc((100vh - 64px) * 1.7778))}
+#box:fullscreen #bar{padding:8px}
+#box:-webkit-full-screen{background:#000;display:flex;flex-direction:column;justify-content:center;max-width:none}
+#box:-webkit-full-screen #wrap{width:min(100vw,calc((100vh - 64px) * 1.7778))}
+#box:-webkit-full-screen #bar{padding:8px}"""
+
+PLAYER_HTML = (
+    '<div id="box"><div id="wrap"><div class="pl"><div id="yt"></div><div id="ov"></div>'
+    '<div id="hud"></div></div></div><div id="bar">'
+    '<button id="pp">&#9654;</button><button id="b10">&minus;10</button><button id="f10">+10</button>'
+    '<input type="range" id="seek" min="0" max="1000" value="0"><span id="tm">0:00</span>'
+    '<button data-sp="1" class="on">1&times;</button><button data-sp="1.5">1,5&times;</button>'
+    '<button data-sp="2">2&times;</button><button id="nx">N&auml;chstes</button>'
+    '<button id="fs">Vollbild</button><button id="direct">Direkt</button></div></div>')
+
+PLAYER_JS = r"""(function(){
+var VID="__VID__",player=null,speed=1,hold=false,timer=null,pend=null,drag=false,caps=false;
+function $(i){return document.getElementById(i)}
+function fmt(t){t=Math.max(0,Math.floor(t||0));var h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return(h?h+":"+(m<10?"0":""):"")+m+":"+(s<10?"0":"")+s}
+var f=document.createElement("iframe");
+f.setAttribute("referrerpolicy","strict-origin-when-cross-origin");
+f.setAttribute("allow","autoplay; fullscreen; encrypted-media; picture-in-picture");
+f.src="https://www.youtube-nocookie.com/embed/"+VID+"?enablejsapi=1&autoplay=1&controls=0&disablekb=1&fs=0&rel=0&playsinline=1&iv_load_policy=3&cc_load_policy=0&origin="+encodeURIComponent(location.origin);
+$("yt").appendChild(f);
+var sc=document.createElement("script");sc.src="https://www.youtube.com/iframe_api";document.head.appendChild(sc);
+window.onYouTubeIframeAPIReady=function(){player=new YT.Player(f,{events:{onReady:ready,onStateChange:state}})};
+function ready(){capsOff();player.setPlaybackRate(speed);setInterval(tick,500)}
+function capsOff(){try{player.unloadModule("captions");player.unloadModule("cc")}catch(e){}}
+function state(e){$("pp").innerHTML=e.data===1?"&#10074;&#10074;":"&#9654;";if(e.data===1&&!caps){caps=true;capsOff()}}
+function setSpeed(r){speed=r;if(player&&!hold)player.setPlaybackRate(r);var b=document.querySelectorAll("[data-sp]");for(var i=0;i<b.length;i++)b[i].className=(+b[i].getAttribute("data-sp")===r)?"on":""}
+function toggle(){if(!player)return;player.getPlayerState()===1?player.pauseVideo():player.playVideo()}
+function flash(t){var h=$("hud");h.textContent=t;h.style.display="flex";clearTimeout(h._t);h._t=setTimeout(function(){if(!hold)h.style.display="none"},700)}
+function seekBy(d){if(!player)return;var t=player.getCurrentTime()+d,l=player.getDuration();player.seekTo(Math.max(0,l?Math.min(t,l-1):t),true);flash((d>0?"+":"−")+Math.abs(d)+" s")}
+function startHold(){hold=true;if(player)player.setPlaybackRate(2);var h=$("hud");h.textContent="2× ▶▶";h.style.display="flex"}
+function endHold(){if(!hold)return;hold=false;if(player)player.setPlaybackRate(speed);$("hud").style.display="none"}
+function fs(){var b=$("box"),d=document;if(d.fullscreenElement||d.webkitFullscreenElement){(d.exitFullscreen||d.webkitExitFullscreen).call(d)}else{(b.requestFullscreen||b.webkitRequestFullscreen||function(){}).call(b)}}
+function next(){var a=document.querySelector("#rel a");if(a)location.href=a.href}
+var ov=$("ov");
+function tap(e){var r=ov.getBoundingClientRect(),x=(e.clientX-r.left)/r.width;
+ if(pend){clearTimeout(pend);pend=null;if(x<0.35)seekBy(-10);else if(x>0.65)seekBy(10);else fs();return}
+ pend=setTimeout(function(){pend=null;toggle()},260)}
+ov.addEventListener("contextmenu",function(e){e.preventDefault()});
+ov.addEventListener("pointerdown",function(e){try{ov.setPointerCapture(e.pointerId)}catch(x){}clearTimeout(timer);timer=setTimeout(function(){timer=null;startHold()},350)});
+ov.addEventListener("pointerup",function(e){if(timer){clearTimeout(timer);timer=null;tap(e)}else endHold()});
+ov.addEventListener("pointercancel",function(){clearTimeout(timer);timer=null;endHold()});
+var kt=null,kd=false;
+document.addEventListener("keydown",function(e){var t=e.target.tagName;if(t==="INPUT"||t==="TEXTAREA")return;
+ if(e.code==="Space"){e.preventDefault();if(e.repeat||kd)return;kd=true;kt=setTimeout(function(){kt=null;startHold()},350)}
+ else if(e.key==="ArrowRight")seekBy(5);else if(e.key==="ArrowLeft")seekBy(-5);else if(e.key==="f"||e.key==="F")fs()});
+document.addEventListener("keyup",function(e){if(e.code!=="Space")return;var t=e.target.tagName;if(t==="INPUT"||t==="TEXTAREA")return;e.preventDefault();kd=false;if(kt){clearTimeout(kt);kt=null;toggle()}else endHold()});
+$("pp").onclick=toggle;$("b10").onclick=function(){seekBy(-10)};$("f10").onclick=function(){seekBy(10)};
+$("fs").onclick=fs;$("nx").onclick=next;
+$("direct").onclick=function(){var on=ov.style.display!=="none";ov.style.display=on?"none":"block";this.className=on?"on":""};
+var sp=document.querySelectorAll("[data-sp]");for(var i=0;i<sp.length;i++)sp[i].onclick=function(){setSpeed(+this.getAttribute("data-sp"))};
+var sk=$("seek");
+sk.addEventListener("input",function(){drag=true;var l=player&&player.getDuration();if(l)$("tm").textContent=fmt(sk.value/1000*l)+" / "+fmt(l)});
+sk.addEventListener("change",function(){drag=false;var l=player&&player.getDuration();if(l)player.seekTo(sk.value/1000*l,true);sk.blur()});
+function tick(){if(!player||!player.getCurrentTime||drag)return;var c=player.getCurrentTime(),l=player.getDuration();if(l)sk.value=c/l*1000;$("tm").textContent=fmt(c)+(l?" / "+fmt(l):"")}
+fetch("related?v="+VID).then(function(r){return r.text()}).then(function(h){$("rel").innerHTML=h}).catch(function(){$("rel").textContent="Vorschläge nicht ladbar."});
+})();"""
+
 
 cache = {}  # URL -> (Zeit, Text)
 lock = threading.Lock()
@@ -37,7 +112,8 @@ class AppError(Exception):
     pass
 
 
-def fetch(url):
+def fetch(url, keep=False):
+    """keep=True cacht die Antwort (nur für kleine Antworten, spart RAM sonst)."""
     hit = cache.get(url)
     if hit and time.time() - hit[0] < 900:
         return hit[1]
@@ -48,9 +124,10 @@ def fetch(url):
             text = r.read().decode("utf-8", "replace")
     except (urllib.error.URLError, TimeoutError) as e:
         raise AppError(f"YouTube nicht erreichbar: {e}")
-    if len(cache) >= 40:
-        cache.clear()
-    cache[url] = (time.time(), text)
+    if keep:
+        if len(cache) >= 40:
+            cache.clear()
+        cache[url] = (time.time(), text)
     return text
 
 
@@ -76,7 +153,7 @@ def save_profile(user, profile):
 def channel_feed(cid):
     """Öffentlicher RSS-Feed eines Kanals (die letzten 15 Videos)."""
     try:
-        root = ET.fromstring(fetch(YT + "feeds/videos.xml?channel_id=" + cid))
+        root = ET.fromstring(fetch(YT + "feeds/videos.xml?channel_id=" + cid, keep=True))
     except (AppError, ET.ParseError):
         return []
     return [{"id": e.findtext("yt:videoId", "", NS), "title": e.findtext("a:title", "", NS),
@@ -111,6 +188,61 @@ def search(term):
         result.append({"id": v.get("videoId", ""), "title": text("title"),
                        "channel": text("ownerText"), "cid": ids[0] if ids else ""})
     return result
+
+
+rel_cache = {}
+
+
+def lockup_channel(meta):
+    try:
+        return meta["metadata"]["contentMetadataViewModel"]["metadataRows"][0]["metadataParts"][0]["text"]["content"]
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
+def parse_related(data):
+    """Videos aus der Seitenleiste der Videoseite (altes und neues Format)."""
+    out = []
+    for v in walk(data, "compactVideoRenderer"):
+        t = v.get("title", {})
+        by = v.get("longBylineText") or v.get("shortBylineText") or {}
+        out.append({"id": v.get("videoId", ""),
+                    "title": t.get("simpleText") or "".join(r.get("text", "") for r in t.get("runs", [])),
+                    "channel": "".join(r.get("text", "") for r in by.get("runs", []))})
+    for v in walk(data, "lockupViewModel"):
+        if v.get("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO":
+            continue
+        meta = v.get("metadata", {}).get("lockupMetadataViewModel", {})
+        out.append({"id": v.get("contentId", ""), "title": meta.get("title", {}).get("content", ""),
+                    "channel": lockup_channel(meta)})
+    return out
+
+
+def related(vid):
+    """Vorschläge: inoffiziell von der Videoseite, sonst neueste Videos des Kanals."""
+    if vid in rel_cache:
+        return rel_cache[vid]
+    videos, cid = [], ""
+    try:
+        html = fetch(YT + "watch?v=" + vid)
+        m = re.search(r'"channelId":"(UC[A-Za-z0-9_-]{22})"', html)
+        cid = m.group(1) if m else ""
+        m = re.search(r"ytInitialData\s*=\s*(?=\{)", html)
+        if m:
+            videos = parse_related(json.JSONDecoder().raw_decode(html, m.end())[0])
+        del html
+    except (AppError, ValueError):
+        pass
+    seen = {vid}
+    videos = [v for v in videos if v["id"] not in seen and not seen.add(v["id"])]
+    if not videos and cid:
+        videos = [v for v in channel_feed(cid) if v["id"] != vid]
+    videos = videos[:20]
+    if videos:
+        if len(rel_cache) >= 30:
+            rel_cache.clear()
+        rel_cache[vid] = videos
+    return videos
 
 
 def resolve_channel(value):
@@ -393,7 +525,7 @@ def view_playlist(q, p):
 def video_info(vid):
     url = YT + "oembed?" + urllib.parse.urlencode({"url": YT + "watch?v=" + vid, "format": "json"})
     try:
-        d = json.loads(fetch(url))
+        d = json.loads(fetch(url, keep=True))
     except (AppError, ValueError):
         return {"title": vid, "channel": ""}
     return {"title": d.get("title", vid), "channel": d.get("author_name", "")}
@@ -410,12 +542,11 @@ def view_watch(q, p):
                   + button("rate", "Like entfernen", v=vid, rating="none"))
         saves += "".join(button("gadd", "+ Google: " + i["snippet"]["title"], id=i["id"], v=vid)
                          for i in my_items(p["user"], "playlists"))
-    return (f'<iframe src="https://www.youtube-nocookie.com/embed/{vid}?autoplay=1" '
-            'allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen '
-            'referrerpolicy="strict-origin-when-cross-origin"></iframe>'
-            f'<h3>{escape(info["title"])}</h3><small>{escape(info["channel"])}</small><div>{saves}</div>'
+    return (PLAYER_HTML
+            + f'<h3>{escape(info["title"])}</h3><small>{escape(info["channel"])}</small><div>{saves}</div>'
             f'<p><a href="{YT}watch?v={vid}" target="_blank" rel="noopener">Auf youtube.com öffnen</a></p>'
-            + comments(vid))
+            '<h3>Vorschläge</h3><div id="rel">Lade &hellip;</div>' + comments(vid)
+            + "<script>" + PLAYER_JS.replace("__VID__", vid) + "</script>")
 
 
 VIEWS = {"": view_feed, "feed": view_feed, "search": view_search, "channels": view_channels,
@@ -517,9 +648,13 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         name = url.path.strip("/")
         view = VIEWS.get(name)
-        if not view and name != "login":
+        if not view and name not in ("login", "related"):
             return self.send_error(404)
         q = dict(urllib.parse.parse_qsl(url.query))
+        if name == "related":
+            vid = q.get("v", "")
+            vids = related(vid) if VIDEO_RE.match(vid) else []
+            return self.send_page(grid(vids) if vids else "<p>Keine Vorschläge gefunden.</p>")
         refresh = 0
         try:
             if name == "login":

@@ -28,10 +28,26 @@ Einstellungen → Apps (Add-ons) → Store → ⋮ → Repositories, dann `https
 | Funktion | Ohne Schlüssel | API-Schlüssel | Google-Anmeldung |
 |---|:-:|:-:|:-:|
 | Suchen und abspielen | ✅ | ✅ | ✅ |
+| Vorschläge beim Video (inoffiziell) | ✅ | ✅ | ✅ |
 | Abo-Feed | lokal | lokal | echte Abos |
 | Playlists | lokal | lokal | lokal + Google |
 | Liken, bei YouTube abonnieren | ❌ | ❌ | ✅ |
 | Kommentare lesen | ❌ | ✅ | nur mit API-Schlüssel |
+
+## 🎮 Bedienung (Touch und Tastatur)
+
+| Aktion | Touch / Maus | Tastatur |
+|---|---|---|
+| Pause / Weiter | einmal tippen | Leertaste |
+| **2× Tempo, solange gehalten** | auf dem Video gedrückt halten | Leertaste gedrückt halten |
+| ±10 s springen | doppelt links / rechts tippen | Pfeiltasten (±5 s) |
+| Vollbild | doppelt in die Mitte tippen oder Knopf | `F` |
+| Dauer-Tempo 1×, 1,5×, 2× | Knöpfe unter dem Video | |
+
+- Untertitel sind aus, YouTubes automatische Untertitel werden nicht geladen.
+- **Direkt:** schaltet die Touch-Steuerung ab, falls der Player direkt bedient werden muss (z. B. Werbung überspringen).
+- Die Audiospur lässt sich im eingebetteten Player nicht wählen. Läuft eine synchronisierte Fremdsprache, hilft nur „Auf youtube.com öffnen“.
+- Vorschläge liest die App inoffiziell aus der Videoseite. Klappt das nicht, zeigt sie neuere Videos desselben Kanals.
 
 ## 🔑 Google-Schlüssel (freiwillig)
 
