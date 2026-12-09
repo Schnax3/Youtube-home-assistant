@@ -47,7 +47,7 @@ Einstellungen → Apps (Add-ons) → Store → ⋮ → Repositories, dann `https
 - Untertitel sind aus, YouTubes automatische Untertitel werden nicht geladen.
 - **Direkt:** schaltet die Touch-Steuerung ab, falls der Player direkt bedient werden muss (z. B. Werbung überspringen).
 - Die Audiospur lässt sich im eingebetteten Player nicht wählen. Läuft eine synchronisierte Fremdsprache, hilft nur „Auf youtube.com öffnen“.
-- Vorschläge liest die App inoffiziell aus der Videoseite. Klappt das nicht, mischt sie Treffer zum Videotitel (andere Kanäle) mit neueren Videos desselben Kanals.
+- Vorschläge liest die App inoffiziell aus der Videoseite. Videos des eigenen Kanals blendet sie aus. Klappt das Auslesen nicht, zeigt sie Treffer zum Videotitel.
 
 ## 🔑 Google-Schlüssel (freiwillig)
 
@@ -69,6 +69,7 @@ der CSV-Datei im Add-on unter **Kanäle** einfügen.
 
 ## ⚠️ Grenzen
 
+- Shorts werden ausgeblendet: im Feed und bei der Suche ohne Schlüssel sicher, bei Listen über die Google-API als Videos bis 60 Sekunden.
 - Ohne Schlüssel liest die Suche die YouTube-Webseite aus. Das ist inoffiziell und kann ausfallen.
 - Keine YouTube-Empfehlungen und kein Verlauf.
 - Der Feed nutzt höchstens 100 Kanäle und je Kanal die letzten 15 Videos.

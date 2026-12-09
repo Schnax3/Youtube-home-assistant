@@ -1,5 +1,5 @@
 name: YouTube Light
-version: "3.1.1"
+version: "3.2.0"
 slug: youtube_light
 description: Leichtgewichtiger YouTube-Client Google freiwillig, eigenes Profil je HA-Benutzer
 arch:

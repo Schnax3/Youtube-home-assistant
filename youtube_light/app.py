@@ -10,7 +10,6 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from itertools import zip_longest
 from html import escape, unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -21,33 +20,53 @@ VIDEO_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 CHANNEL_RE = re.compile(r"UC[A-Za-z0-9_-]{22}")
 NS = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
 
-CSS = """*{box-sizing:border-box}
-body{margin:0;font:16px sans-serif;background:#0f0f0f;color:#eee;-webkit-tap-highlight-color:transparent}
-a{color:inherit;text-decoration:none}
-nav{display:flex;flex-wrap:wrap;gap:8px;padding:8px;align-items:center}
-nav>a{padding:12px 14px;background:#222;border-radius:8px}
-nav form{display:flex;gap:6px;flex:1;min-width:180px}nav input{flex:1;min-width:0}
-input,button,textarea{font:inherit;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid #444;background:#222;color:#eee;touch-action:manipulation}
-button{cursor:pointer}button:active{background:#444}
-main{padding:8px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
-.g img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px}small{color:#aaa}
-pre{white-space:pre-wrap}textarea{width:100%}form.i{display:inline-block;margin:6px 6px 6px 0}
-p>a{display:inline-block;padding:8px 0}
+CSS = """:root{--bg:#0f0f10;--bg2:#1b1b1d;--bg3:#2a2a2d;--tx:#f1f1f1;--mu:#9a9aa0;--ac:#f03;--r:12px}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--tx);-webkit-tap-highlight-color:transparent}
+a{color:inherit;text-decoration:none}h1{font-size:20px;margin:14px 0 4px}h3{margin:20px 0 8px}
+header{position:sticky;top:0;z-index:5;background:rgba(15,15,16,.97);border-bottom:1px solid var(--bg3)}
+.top{display:flex;gap:10px;align-items:center;padding:8px 12px}
+.brand{font-weight:700;font-size:18px;white-space:nowrap}.brand i{font-style:normal;color:var(--ac)}
+.top form{display:flex;flex:1;min-width:0;max-width:640px;margin:0 auto}
+.top input{flex:1;min-width:0;border-radius:22px 0 0 22px;border-right:0}
+.top button{border-radius:0 22px 22px 0}
+.who{color:var(--mu);font-size:13px;white-space:nowrap}
+.tabs{display:flex;gap:8px;padding:0 12px 8px;overflow-x:auto}
+.tabs a{padding:9px 16px;border-radius:20px;background:var(--bg2);white-space:nowrap}
+.tabs a.on{background:var(--tx);color:var(--bg)}
+input,button,textarea{font:inherit;color:var(--tx);min-height:44px;padding:8px 14px;border-radius:22px;border:1px solid var(--bg3);background:var(--bg2);touch-action:manipulation;-webkit-appearance:none}
+textarea{border-radius:var(--r);width:100%}
+button{cursor:pointer}button:active{background:var(--bg3)}
+form[action="subscribe"] button,form[action="newlist"] button,form[action="import"] button{background:var(--ac);border-color:var(--ac);color:#fff}
+main{padding:12px;max-width:1400px;margin:0 auto}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px 12px}
+.c{min-width:0}.c>a{display:block}
+.c img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:var(--r);background:var(--bg2);display:block}
+.t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:8px 0 2px;font-weight:600;font-size:15px;line-height:1.3}
+small{color:var(--mu)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row form.i{margin:0}.row h3{margin:12px 0}
+.li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 8px 8px 16px;margin:8px 0;background:var(--bg2);border-radius:var(--r)}
+.li a{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:8px 0}.li form{margin:0}
+form.i{display:inline-block;margin:6px 6px 0 0}
+.empty{color:var(--mu);padding:24px 0;text-align:center}.ext{color:var(--mu)}
+.cm{padding:10px 0;border-bottom:1px solid var(--bg3)}
+details{margin:14px 0}summary{cursor:pointer;color:var(--mu);padding:8px 0}pre{white-space:pre-wrap}
 #box{max-width:1100px;margin:0 auto}
-#wrap{width:min(100%,calc((100vh - 140px) * 1.7778));margin:0 auto}
-.pl{position:relative;padding-top:56.25%;background:#000}
+#wrap{width:min(100%,calc((100vh - 190px) * 1.7778));margin:0 auto}
+.pl{position:relative;padding-top:56.25%;background:#000;border-radius:var(--r);overflow:hidden}
 .pl>div{position:absolute;top:0;left:0;width:100%;height:100%}.pl iframe{width:100%;height:100%;border:0}
 #ov{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #hud{pointer-events:none;display:none;align-items:center;justify-content:center;font-size:28px;font-weight:bold;text-shadow:0 0 6px #000}
-#bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 0}
-#bar button{min-width:48px}#bar button.on{background:#c00;border-color:#c00}
-#seek{flex:1 1 140px;min-width:100px;min-height:44px}
+#bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 0}
+#bar button{min-width:48px}#bar button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+#seek{flex:1 1 140px;min-width:100px;min-height:44px;accent-color:var(--ac)}#tm{color:var(--mu);font-size:14px}
 #box:fullscreen{background:#000;display:flex;flex-direction:column;justify-content:center;max-width:none}
 #box:fullscreen #wrap{width:min(100vw,calc((100vh - 64px) * 1.7778))}
 #box:fullscreen #bar{padding:8px}
 #box:-webkit-full-screen{background:#000;display:flex;flex-direction:column;justify-content:center;max-width:none}
 #box:-webkit-full-screen #wrap{width:min(100vw,calc((100vh - 64px) * 1.7778))}
-#box:-webkit-full-screen #bar{padding:8px}"""
+#box:-webkit-full-screen #bar{padding:8px}
+@media (max-width:520px){.who,.brand span{display:none}main{padding:8px}}"""
 
 PLAYER_HTML = (
     '<div id="box"><div id="wrap"><div class="pl"><div id="yt"></div><div id="ov"></div>'
@@ -101,7 +120,7 @@ var sk=$("seek");
 sk.addEventListener("input",function(){drag=true;var l=player&&player.getDuration();if(l)$("tm").textContent=fmt(sk.value/1000*l)+" / "+fmt(l)});
 sk.addEventListener("change",function(){drag=false;var l=player&&player.getDuration();if(l)player.seekTo(sk.value/1000*l,true);sk.blur()});
 function tick(){if(!player||!player.getCurrentTime||drag)return;var c=player.getCurrentTime(),l=player.getDuration();if(l)sk.value=c/l*1000;$("tm").textContent=fmt(c)+(l?" / "+fmt(l):"")}
-fetch("related?v="+VID).then(function(r){return r.text()}).then(function(h){$("rel").innerHTML=h}).catch(function(){$("rel").textContent="Vorschläge nicht ladbar."});
+fetch("related?v="+VID).then(function(r){return r.text()}).then(function(h){var e=$("rel");e.className="";e.innerHTML=h}).catch(function(){$("rel").textContent="Vorschläge nicht ladbar."});
 })();"""
 
 
@@ -151,6 +170,11 @@ def save_profile(user, profile):
     os.replace(tmp, profile_path(user))
 
 
+def is_short_entry(e):
+    link = e.find("a:link", NS)
+    return link is not None and "/shorts/" in link.get("href", "")
+
+
 def channel_feed(cid):
     """Öffentlicher RSS-Feed eines Kanals (die letzten 15 Videos)."""
     try:
@@ -159,7 +183,7 @@ def channel_feed(cid):
         return []
     return [{"id": e.findtext("yt:videoId", "", NS), "title": e.findtext("a:title", "", NS),
              "channel": e.findtext("a:author/a:name", "", NS),
-             "date": e.findtext("a:published", "", NS)} for e in root.findall("a:entry", NS)]
+             "date": e.findtext("a:published", "", NS)} for e in root.findall("a:entry", NS) if not is_short_entry(e)]
 
 
 def walk(node, key):
@@ -184,6 +208,8 @@ def search(term):
     data = json.JSONDecoder().raw_decode(html, m.end())[0]
     result = []
     for v in walk(data, "videoRenderer"):
+        if "/shorts/" in json.dumps(v.get("navigationEndpoint", {})):
+            continue
         text = lambda k: "".join(r.get("text", "") for r in v.get(k, {}).get("runs", []))
         ids = CHANNEL_RE.findall(json.dumps(v.get("ownerText", {})))
         result.append({"id": v.get("videoId", ""), "title": text("title"),
@@ -205,13 +231,15 @@ def parse_related(data):
     """Videos aus der Seitenleiste der Videoseite (altes und neues Format)."""
     out = []
     for v in walk(data, "compactVideoRenderer"):
+        if "/shorts/" in json.dumps(v):
+            continue
         t = v.get("title", {})
         by = v.get("longBylineText") or v.get("shortBylineText") or {}
         out.append({"id": v.get("videoId", ""),
                     "title": t.get("simpleText") or "".join(r.get("text", "") for r in t.get("runs", [])),
                     "channel": "".join(r.get("text", "") for r in by.get("runs", []))})
     for v in walk(data, "lockupViewModel"):
-        if v.get("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO":
+        if v.get("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO" or "/shorts/" in json.dumps(v):
             continue
         meta = v.get("metadata", {}).get("lockupMetadataViewModel", {})
         out.append({"id": v.get("contentId", ""), "title": meta.get("title", {}).get("content", ""),
@@ -220,40 +248,36 @@ def parse_related(data):
 
 
 def related(vid):
-    """Vorschläge: inoffiziell von der Videoseite, sonst neueste Videos des Kanals."""
+    """Vorschläge aus der Videoseite, sonst Treffer zum Titel; nie vom eigenen Kanal, nie Shorts."""
     if vid in rel_cache:
         return rel_cache[vid]
-    videos, cid = [], ""
+    info = video_info(vid)
+    videos = []
     try:
         html = fetch(YT + "watch?v=" + vid)
-        m = re.search(r'"channelId":"(UC[A-Za-z0-9_-]{22})"', html)
-        cid = m.group(1) if m else ""
         m = re.search(r"ytInitialData\s*=\s*(?=\{)", html)
         if m:
             videos = parse_related(json.JSONDecoder().raw_decode(html, m.end())[0])
         del html
     except (AppError, ValueError):
         pass
-    seen = {vid}
-    videos = [v for v in videos if v["id"] not in seen and not seen.add(v["id"])]
     if len(videos) < 8:
-        # Ersatz, falls die Seitenleiste fehlt: Treffer zum Titel (andere Kanäle) im Wechsel mit dem Kanal
         try:
-            topic = search(video_info(vid)["title"])[:12]
+            videos += search(info["title"])
         except AppError:
-            topic = []
-        chan = channel_feed(cid)[:6] if cid else []
-        for pair in zip_longest(topic, chan):
-            for v in pair:
-                if v and v["id"] not in seen:
-                    seen.add(v["id"])
-                    videos.append(v)
-    videos = videos[:20]
-    if videos:
+            pass
+    seen, out = {vid}, []
+    for v in videos:
+        if v["id"] in seen or (info["channel"] and v.get("channel") == info["channel"]):
+            continue
+        seen.add(v["id"])
+        out.append(v)
+    out = out[:20]
+    if out:
         if len(rel_cache) >= 30:
             rel_cache.clear()
-        rel_cache[vid] = videos
-    return videos
+        rel_cache[vid] = out
+    return out
 
 
 def resolve_channel(value):
@@ -383,6 +407,28 @@ def my_channels(user):
             for i in my_items(user, "subscriptions", order="alphabetical")}
 
 
+DUR_RE = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
+
+
+def drop_shorts(user, videos):
+    """API-Listen kennen keine Shorts-Markierung: Videos bis 60 Sekunden gelten als Short."""
+    ids = [v["id"] for v in videos if VIDEO_RE.match(v["id"])][:50]
+    if not ids:
+        return videos
+    try:
+        r = api("videos", user, part="contentDetails", id=",".join(ids))
+    except AppError:
+        return videos
+    short = set()
+    for i in r.get("items", []):
+        m = DUR_RE.match(i.get("contentDetails", {}).get("duration", ""))
+        if m:
+            h, mi, sec = (int(x or 0) for x in m.groups())
+            if 0 < h * 3600 + mi * 60 + sec <= 60:
+                short.add(i.get("id"))
+    return [v for v in videos if v["id"] not in short]
+
+
 def api_search(user, term):
     r = api("search", user, part="snippet", type="video", q=term, maxResults=24)
     return [{"id": i["id"]["videoId"], "title": unescape(i["snippet"]["title"]),
@@ -436,8 +482,8 @@ def comments(vid):
     out = "<h3>Kommentare</h3>"
     for i in r.get("items", []):
         c = i["snippet"]["topLevelComment"]["snippet"]
-        out += (f'<p><small>{escape(c.get("authorDisplayName", ""))}</small><br>'
-                f'{escape(c.get("textDisplay", ""))}</p>')
+        out += (f'<div class="cm"><small>{escape(c.get("authorDisplayName", ""))}</small><br>'
+                f'{escape(c.get("textDisplay", ""))}</div>')
     return out
 
 
@@ -451,17 +497,17 @@ def grid(videos, extra=lambda v: ""):
     for v in videos:
         if not VIDEO_RE.match(v["id"]):
             continue
-        cards.append(f'<div><a href="watch?v={v["id"]}">'
+        cards.append(f'<div class="c"><a href="watch?v={v["id"]}">'
                      f'<img loading="lazy" src="https://i.ytimg.com/vi/{v["id"]}/mqdefault.jpg" alt="">'
-                     f'<div>{escape(v["title"])}</div><small>{escape(v.get("channel", ""))}</small></a>'
+                     f'<div class="t">{escape(v["title"])}</div><small>{escape(v.get("channel", ""))}</small></a>'
                      f'{extra(v)}</div>')
-    return f'<div class="g">{"".join(cards)}</div>' if cards else "<p>Noch nichts hier.</p>"
+    return f'<div class="g">{"".join(cards)}</div>' if cards else '<p class="empty">Noch nichts hier.</p>'
 
 
 def view_feed(q, p):
     channels = my_channels(p["user"]) if logged_in(p["user"]) else p["channels"]
     if not channels:
-        return '<p>Noch keine Abos. <a href="channels"><u>Kanäle hinzufügen</u></a> oder suchen.</p>'
+        return '<p class="empty">Noch keine Abos. <a href="channels"><u>Kanäle hinzufügen</u></a> oder suchen.</p>'
     with ThreadPoolExecutor(4) as pool:  # wenige Threads, wenig RAM
         videos = [v for feed in pool.map(channel_feed, list(channels)[:100]) for v in feed]
     videos.sort(key=lambda v: v["date"], reverse=True)
@@ -471,12 +517,12 @@ def view_feed(q, p):
 def view_search(q, p):
     term = q.get("q", "").strip()
     if not term:
-        return "<p>Suchbegriff eingeben.</p>"
+        return '<p class="empty">Suchbegriff eingeben.</p>'
     user = p["user"]
     if logged_in(user):
-        results, subs = api_search(user, term), my_channels(user)
+        results, subs = drop_shorts(user, api_search(user, term)), my_channels(user)
     else:
-        results = api_search(None, term) if options().get("api_key") else search(term)
+        results = drop_shorts(None, api_search(None, term)) if options().get("api_key") else search(term)
         subs = p["channels"]
     return grid(results, lambda v: button("subscribe", "Abonnieren", channel=v["cid"])
                 if v["cid"] and v["cid"] not in subs else "")
@@ -485,15 +531,15 @@ def view_search(q, p):
 def view_channels(q, p):
     google = logged_in(p["user"])
     channels = my_channels(p["user"]) if google else p["channels"]
-    html = ('<form method="post" action="subscribe"><input name="channel" placeholder="@Handle oder Kanal-URL"> '
-            '<button>Abonnieren</button></form><details><summary>Abos aus Google Takeout importieren</summary>'
+    html = ('<form class="row" method="post" action="subscribe"><input name="channel" placeholder="@Handle oder Kanal-URL" '
+            'style="flex:1;min-width:200px"><button>Abonnieren</button></form><details><summary>Abos aus Google Takeout importieren</summary>'
             '<p>Inhalt der Abo-CSV hier einfügen:</p><form method="post" action="import">'
             '<textarea name="csv" rows="8"></textarea><button>Importieren</button></form></details>')
     if google:  # Import betrifft nur lokale Abos
         html = html[:html.index("<details>")]
     for cid, name in sorted(channels.items(), key=lambda c: c[1].lower()):
-        html += (f'<p><a href="channel?id={cid}"><u>{escape(name)}</u></a> '
-                 f'{button("unsubscribe", "Entfernen", channel=cid)}</p>')
+        html += (f'<div class="li"><a href="channel?id={cid}">{escape(name)}</a>'
+                 f'{button("unsubscribe", "Entfernen", channel=cid)}</div>')
     return html
 
 
@@ -505,15 +551,15 @@ def view_channel(q, p):
 
 
 def view_playlists(q, p):
-    html = ('<form method="post" action="newlist"><input name="name" placeholder="Neue Playlist" maxlength="60"> '
-            '<button>Anlegen</button></form>')
+    html = ('<form class="row" method="post" action="newlist"><input name="name" placeholder="Neue Playlist" '
+            'maxlength="60" style="flex:1;min-width:200px"><button>Anlegen</button></form>')
     if logged_in(p["user"]):
-        html += '<h3>Google-Konto</h3><p><a href="playlist?id=LL"><u>👍 Gemochte Videos</u></a></p>'
+        html += '<h3>Google-Konto</h3><div class="li"><a href="playlist?id=LL">Gemochte Videos</a></div>'
         for i in my_items(p["user"], "playlists"):
-            html += f'<p><a href="playlist?id={escape(i["id"])}"><u>{escape(i["snippet"]["title"])}</u></a></p>'
+            html += f'<div class="li"><a href="playlist?id={escape(i["id"])}">{escape(i["snippet"]["title"])}</a></div>'
         html += "<h3>Lokal</h3>"
     for name, videos in p["playlists"].items():
-        html += (f'<h3>{escape(name)} {button("dellist", "Playlist löschen", name=name)}</h3>'
+        html += (f'<div class="row"><h3>{escape(name)}</h3>{button("dellist", "Playlist löschen", name=name)}</div>'
                  + grid([dict(v, id=i) for i, v in videos.items()],
                         lambda v: button("remove", "Entfernen", name=name, v=v["id"])))
     return html
@@ -525,8 +571,9 @@ def view_playlist(q, p):
         return "<p>Playlist nicht verfügbar.</p>"
     page = {"pageToken": q["page"]} if q.get("page") else {}
     r = api("playlistItems", p["user"], part="snippet", playlistId=pid, maxResults=48, **page)
-    html = grid([{"id": i["snippet"]["resourceId"].get("videoId", ""), "title": i["snippet"]["title"],
-                  "channel": i["snippet"].get("videoOwnerChannelTitle", "")} for i in r.get("items", [])])
+    vids = [{"id": i["snippet"]["resourceId"].get("videoId", ""), "title": i["snippet"]["title"],
+             "channel": i["snippet"].get("videoOwnerChannelTitle", "")} for i in r.get("items", [])]
+    html = grid(drop_shorts(p["user"], vids))
     if r.get("nextPageToken"):
         more = urllib.parse.urlencode({"id": pid, "page": r["nextPageToken"]})
         html += f'<p><a href="playlist?{escape(more)}">Mehr laden &raquo;</a></p>'
@@ -554,9 +601,9 @@ def view_watch(q, p):
         saves += "".join(button("gadd", "+ Google: " + i["snippet"]["title"], id=i["id"], v=vid)
                          for i in my_items(p["user"], "playlists"))
     return (PLAYER_HTML
-            + f'<h3>{escape(info["title"])}</h3><small>{escape(info["channel"])}</small><div>{saves}</div>'
-            f'<p><a href="{YT}watch?v={vid}" target="_blank" rel="noopener">Auf youtube.com öffnen</a></p>'
-            '<h3>Vorschläge</h3><div id="rel">Lade &hellip;</div>' + comments(vid)
+            + f'<h1>{escape(info["title"])}</h1><small>{escape(info["channel"])}</small><div class="row">{saves}</div>'
+            f'<p><a class="ext" href="{YT}watch?v={vid}" target="_blank" rel="noopener">Auf youtube.com öffnen &#8599;</a></p>'
+            '<h3>Vorschläge</h3><div id="rel" class="empty">Lade &hellip;</div>' + comments(vid)
             + "<script>" + PLAYER_JS.replace("__VID__", vid) + "</script>")
 
 
@@ -621,16 +668,20 @@ def act(action, f, p):
 ACTIONS = {"subscribe", "unsubscribe", "import", "newlist", "dellist", "add", "remove", "rate", "gadd", "logout"}
 
 
-def layout(body, user_name, term="", refresh=0):
-    account = '<a href="login">Google</a>' if oauth_ready() else ""
+TABS = (("feed", "Abos"), ("channels", "Kanäle"), ("playlists", "Playlists"))
+
+
+def layout(body, user_name, term="", refresh=0, active=""):
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
+    tabs = list(TABS) + ([("login", "Google")] if oauth_ready() else [])
+    tabs = "".join(f'<a href="{n}"{" class=on" if n == active else ""}>{t}</a>' for n, t in tabs)
     return ('<!doctype html><html lang="de"><head><meta charset="utf-8">' + meta +
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>YouTube Light</title><style>{CSS}</style></head><body><nav>'
-            '<a href="feed">Abo-Feed</a><a href="channels">Kanäle</a><a href="playlists">Playlists</a>'
-            f'<form action="search"><input name="q" placeholder="Suchen" value="{escape(term)}"> '
-            f'<button>🔍</button></form>{account}<small>{escape(user_name)}</small></nav>'
-            f'<main>{body}</main></body></html>')
+            f'<title>YouTube Light</title><style>{CSS}</style></head><body><header><div class="top">'
+            '<a class="brand" href="feed"><i>&#9654;</i> <span>YouTube Light</span></a>'
+            f'<form action="search"><input name="q" type="search" placeholder="Suchen" value="{escape(term)}">'
+            f'<button>Suchen</button></form><span class="who">{escape(user_name)}</span></div>'
+            f'<div class="tabs">{tabs}</div></header><main>{body}</main></body></html>')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -665,7 +716,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == "related":
             vid = q.get("v", "")
             vids = related(vid) if VIDEO_RE.match(vid) else []
-            return self.send_page(grid(vids) if vids else "<p>Keine Vorschläge gefunden.</p>")
+            return self.send_page(grid(vids) if vids else '<p class="empty">Keine Vorschläge gefunden.</p>')
         refresh = 0
         try:
             if name == "login":
@@ -676,7 +727,8 @@ class Handler(BaseHTTPRequestHandler):
             body = f"<p>Fehler: {escape(str(e))}</p>"
             if logged_in(user[0]):
                 body += button("logout", "Von Google abmelden")
-        self.send_page(layout(body, user[1], q.get("q", ""), refresh))
+        active = {"": "feed", "channel": "channels", "playlist": "playlists"}.get(name, name)
+        self.send_page(layout(body, user[1], q.get("q", ""), refresh, active))
 
     def do_POST(self):
         user = self.user()
