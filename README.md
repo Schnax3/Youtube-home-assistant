@@ -49,6 +49,15 @@ Einstellungen → Apps (Add-ons) → Store → ⋮ → Repositories, dann `https
 - Die Audiospur lässt sich im eingebetteten Player nicht wählen. Läuft eine synchronisierte Fremdsprache, hilft nur „Auf youtube.com öffnen“.
 - Vorschläge liest die App inoffiziell aus der Videoseite. Videos des eigenen Kanals blendet sie aus. Klappt das Auslesen nicht, zeigt sie Treffer zum Videotitel.
 
+## ⚙️ Einstellung: Player
+
+In der Add-on-Konfiguration wählst du unter **Player**:
+
+- `touch` (Standard): eigener Touch-Player mit Halten für 2×, abgeschalteten Untertiteln und eigener Leiste.
+- `youtube`: der normale YouTube-Player mit YouTubes eigener Steuerung (Untertitel, Qualität, Werbung überspringen).
+
+Nach dem Speichern das Add-on neu starten. Vorschläge unter dem Video gibt es in beiden Varianten.
+
 ## 🔑 Google-Schlüssel (freiwillig)
 
 1. [Google Cloud Console](https://console.cloud.google.com): Projekt wählen.

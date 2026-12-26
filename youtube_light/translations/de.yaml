@@ -1,0 +1,13 @@
+configuration:
+  player:
+    name: Player
+    description: "touch = eigener Touch-Player (Halten für 2x, Untertitel aus, eigene Leiste). youtube = normaler YouTube-Player mit YouTubes eigener Steuerung."
+  client_id:
+    name: Google Client-ID (freiwillig)
+    description: OAuth-Client vom Typ "Fernseher und Geräte mit begrenzter Eingabe", für die Google-Anmeldung.
+  client_secret:
+    name: Google Clientschlüssel (freiwillig)
+    description: Gehört zur Client-ID.
+  api_key:
+    name: API-Schlüssel (freiwillig)
+    description: YouTube Data API v3, für offizielle Suche und Kommentare.

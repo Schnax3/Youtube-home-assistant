@@ -124,6 +124,16 @@ fetch("related?v="+VID).then(function(r){return r.text()}).then(function(h){var 
 })();"""
 
 
+NATIVE_HTML = (
+    '<div id="box"><div id="wrap"><div class="pl"><div id="yt"><iframe '
+    'src="https://www.youtube-nocookie.com/embed/__VID__?autoplay=1&amp;rel=0&amp;playsinline=1" '
+    'allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen '
+    'referrerpolicy="strict-origin-when-cross-origin"></iframe></div></div></div></div>')
+
+NATIVE_JS = r"""(function(){var e=document.getElementById("rel");
+fetch("related?v=__VID__").then(function(r){return r.text()}).then(function(h){e.className="";e.innerHTML=h})
+.catch(function(){e.textContent="Vorschl\u00e4ge nicht ladbar."})})();"""
+
 cache = {}  # URL -> (Zeit, Text)
 lock = threading.Lock()
 
@@ -600,11 +610,12 @@ def view_watch(q, p):
                   + button("rate", "Like entfernen", v=vid, rating="none"))
         saves += "".join(button("gadd", "+ Google: " + i["snippet"]["title"], id=i["id"], v=vid)
                          for i in my_items(p["user"], "playlists"))
-    return (PLAYER_HTML
+    native = options().get("player") == "youtube"  # Einstellung "player" der Add-on-Konfiguration
+    return ((NATIVE_HTML.replace("__VID__", vid) if native else PLAYER_HTML)
             + f'<h1>{escape(info["title"])}</h1><small>{escape(info["channel"])}</small><div class="row">{saves}</div>'
             f'<p><a class="ext" href="{YT}watch?v={vid}" target="_blank" rel="noopener">Auf youtube.com öffnen &#8599;</a></p>'
             '<h3>Vorschläge</h3><div id="rel" class="empty">Lade &hellip;</div>' + comments(vid)
-            + "<script>" + PLAYER_JS.replace("__VID__", vid) + "</script>")
+            + "<script>" + (NATIVE_JS if native else PLAYER_JS).replace("__VID__", vid) + "</script>")
 
 
 VIEWS = {"": view_feed, "feed": view_feed, "search": view_search, "channels": view_channels,

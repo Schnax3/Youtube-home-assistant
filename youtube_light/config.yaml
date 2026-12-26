@@ -1,5 +1,5 @@
 name: YouTube Light
-version: "3.2.0"
+version: "3.3.0"
 slug: youtube_light
 description: Leichtgewichtiger YouTube-Client Google freiwillig, eigenes Profil je HA-Benutzer
 arch:
@@ -9,8 +9,10 @@ ingress: true
 ingress_port: 8099
 panel_icon: mdi:youtube
 panel_title: YouTube
-options: {}
+options:
+  player: touch
 schema:
+  player: list(touch|youtube)?
   client_id: str?
   client_secret: password?
   api_key: password?
